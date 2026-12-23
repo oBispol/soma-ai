@@ -10,9 +10,9 @@ const formatBRL = (value: number) =>
 export default function Home() {
   const webcamRef = useRef<Webcam>(null);
   const workerRef = useRef<Awaited<ReturnType<typeof createWorker>> | null>(null);
-  const [total, setTotal] = useState(0);
-  const [lastPrice, setLastPrice] = useState<number | null>(null);
-  const [lastQuantity, setLastQuantity] = useState(1);
+  const [history, setHistory] = useState<Array<{ price: number; quantity: number; subtotal: number }>>([]);
+  const total = Math.round(history.reduce((sum, item) => sum + item.subtotal, 0) * 100) / 100;
+  const lastItem = history[history.length - 1] ?? null;
   const [isProcessing, setIsProcessing] = useState(false);
   const [status, setStatus] = useState("Iniciando OCR...");
   const [quantity, setQuantity] = useState<number | null>(null);
@@ -170,9 +170,7 @@ export default function Home() {
 
       if (price !== null) {
         const added = Math.round(price * quantityToAdd * 100) / 100;
-        setLastPrice(price);
-        setLastQuantity(quantityToAdd);
-        setTotal(prev => Math.round((prev + added) * 100) / 100);
+        setHistory(prev => [...prev, { price, quantity: quantityToAdd, subtotal: added }]);
         setStatus(
           quantityToAdd > 1
             ? `Adicionado: ${quantityToAdd}× ${formatBRL(price)} = ${formatBRL(added)}`
@@ -188,11 +186,10 @@ export default function Home() {
     }
   }, [isProcessing]);
 
-  const resetTotal = () => {
-    setTotal(0);
-    setLastPrice(null);
-    setLastQuantity(1);
-    setStatus("Total zerado");
+  const removeLastItem = () => {
+    if (history.length === 0) return;
+    setHistory(prev => prev.slice(0, -1));
+    setStatus("Último item removido");
   };
 
   const clearPressTimer = () => {
@@ -300,11 +297,11 @@ export default function Home() {
           <p className="text-4xl font-bold text-green-400">
             {formatBRL(total)}
           </p>
-          {lastPrice !== null && (
+          {lastItem !== null && (
             <p className="mt-1 text-xs text-white/40">
-              {lastQuantity > 1
-                ? `Último item: ${lastQuantity}× ${formatBRL(lastPrice)}`
-                : `Último item: ${formatBRL(lastPrice)}`}
+              {lastItem.quantity > 1
+                ? `Último item: ${lastItem.quantity}× ${formatBRL(lastItem.price)}`
+                : `Último item: ${formatBRL(lastItem.price)}`}
             </p>
           )}
         </div>
@@ -328,7 +325,7 @@ export default function Home() {
         {/* Botões */}
         <div className="flex gap-4">
           <button
-            onClick={resetTotal}
+            onClick={removeLastItem}
             className="flex-1 rounded-full bg-white/10 py-4 text-lg font-semibold text-white transition-colors hover:bg-white/20 active:scale-95"
           >
             Zerar

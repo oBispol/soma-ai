@@ -4,13 +4,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Webcam from "react-webcam";
 import { createWorker, PSM } from "tesseract.js";
 
+const formatBRL = (value: number) =>
+  new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+
 export default function Home() {
   const webcamRef = useRef<Webcam>(null);
   const workerRef = useRef<Awaited<ReturnType<typeof createWorker>> | null>(null);
   const [total, setTotal] = useState(0);
   const [lastPrice, setLastPrice] = useState<number | null>(null);
+  const [lastQuantity, setLastQuantity] = useState(1);
   const [isProcessing, setIsProcessing] = useState(false);
   const [status, setStatus] = useState("Iniciando OCR...");
+  const [quantity, setQuantity] = useState<number | null>(null);
+
+  const pressRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    timer: ReturnType<typeof setTimeout> | null;
+    activated: boolean;
+    quantity: number;
+  } | null>(null);
+  const handledClickRef = useRef(false);
 
   useEffect(() => {
     (async () => {
@@ -28,16 +43,17 @@ export default function Home() {
     })();
     return () => {
       workerRef.current?.terminate();
+      if (pressRef.current?.timer) clearTimeout(pressRef.current.timer);
     };
   }, []);
 
   const parsePrice = (text: string): number | null => {
-    const commaMatches = text.match(/(\d+)\s*,\s*(\d{1,2})\b/g);
+    const commaMatches = text.match(/(\d{1,3}(?:\.\d{3})+|\d+)\s*,\s*(\d{1,2})\b/g);
     if (commaMatches) {
       for (const m of commaMatches) {
-        const cleanStr = m.replace(/\s+/g, "").replace(",", ".");
+        const cleanStr = m.replace(/\s+/g, "").replace(/\./g, "").replace(",", ".");
         const value = parseFloat(cleanStr);
-        if (value > 0 && value < 10000) return value;
+        if (value > 0 && value < 10000) return Math.round(value * 100) / 100;
       }
     }
 
@@ -46,16 +62,14 @@ export default function Home() {
       for (const m of dotMatches) {
         const cleanStr = m.replace(/\s+/g, "");
         const value = parseFloat(cleanStr);
-        if (value > 0 && value < 10000) return value;
+        if (value > 0 && value < 10000) return Math.round(value * 100) / 100;
       }
     }
 
     return null;
   };
 
-  // Função preprocessImage removida para preservar cores e nitidez naturais
-
-  const captureAndCalculate = useCallback(async () => {
+  const captureAndCalculate = useCallback(async (quantityToAdd = 1) => {
     if (isProcessing || !workerRef.current) return;
     setIsProcessing(true);
     setStatus("Processando...");
@@ -80,8 +94,10 @@ export default function Home() {
       const offsetX = (rw - displayedW) / 2;
       const offsetY = (rh - displayedH) / 2;
 
-      const crossW = 256;
-      const crossH = 192;
+      // Mira exibida (256x192) encolhida 4px para cada lado, para capturar
+      // exatamente o conteúdo de dentro da moldura.
+      const crossW = 256 - 8;
+      const crossH = 192 - 8;
       const cx = rw / 2;
       const cy = rh / 2;
 
@@ -94,11 +110,48 @@ export default function Home() {
       const canvas = document.createElement("canvas");
       canvas.width = cropW * SCALE_FACTOR;
       canvas.height = cropH * SCALE_FACTOR;
-      const ctx = canvas.getContext("2d")!;
-      
-      // Desenha a imagem ampliada em cores reais (sem filtro cinza)
+      const ctx = canvas.getContext("2d", { willReadFrequently: true })!;
+
       ctx.drawImage(video, cropX, cropY, cropW, cropH, 0, 0, canvas.width, canvas.height);
-      const processedImage = canvas.toDataURL("image/jpeg", 0.9);
+
+      // Preparação única da imagem: cinza, inversão se o fundo for escuro
+      // (etiqueta preta) e estiramento de contraste.
+      const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const pixels = imageData.data;
+      const gray = new Float32Array(canvas.width * canvas.height);
+      let sum = 0;
+      for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
+        const luminance = 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2];
+        gray[p] = luminance;
+        sum += luminance;
+      }
+      const invert = sum / gray.length < 128;
+      let min = Infinity;
+      let max = -Infinity;
+      for (let p = 0; p < gray.length; p++) {
+        if (invert) gray[p] = 255 - gray[p];
+        if (gray[p] < min) min = gray[p];
+        if (gray[p] > max) max = gray[p];
+      }
+      const range = max - min;
+      for (let i = 0, p = 0; i < pixels.length; i += 4, p++) {
+        const mapped = range > 20 ? ((gray[p] - min) / range) * 255 : gray[p];
+        pixels[i] = mapped;
+        pixels[i + 1] = mapped;
+        pixels[i + 2] = mapped;
+        pixels[i + 3] = 255;
+      }
+      ctx.putImageData(imageData, 0, 0);
+
+      // Margem branca ao redor do texto para o OCR.
+      const padded = document.createElement("canvas");
+      padded.width = canvas.width + 40;
+      padded.height = canvas.height + 40;
+      const paddedCtx = padded.getContext("2d")!;
+      paddedCtx.fillStyle = "#ffffff";
+      paddedCtx.fillRect(0, 0, padded.width, padded.height);
+      paddedCtx.drawImage(canvas, 20, 20);
+      const processedImage = padded.toDataURL("image/png");
 
       const { data } = await workerRef.current.recognize(processedImage, undefined, {
         blocks: true,
@@ -110,16 +163,21 @@ export default function Home() {
         ) ?? []
       ) ?? [];
 
-      const highConfWords = allWords.filter(w => w.confidence > 70);
-      const textToParse = highConfWords.length > 0
-        ? highConfWords.map(w => w.text).join(" ")
-        : data.text;
+      const highConfWords = allWords.filter(w => w.confidence >= 90);
+      const price = highConfWords.length > 0
+        ? parsePrice(highConfWords.map(w => w.text).join(" "))
+        : null;
 
-      const price = parsePrice(textToParse);
       if (price !== null) {
+        const added = Math.round(price * quantityToAdd * 100) / 100;
         setLastPrice(price);
-        setTotal(prev => prev + price);
-        setStatus(`Adicionado: R$ ${price.toFixed(2)}`);
+        setLastQuantity(quantityToAdd);
+        setTotal(prev => Math.round((prev + added) * 100) / 100);
+        setStatus(
+          quantityToAdd > 1
+            ? `Adicionado: ${quantityToAdd}× ${formatBRL(price)} = ${formatBRL(added)}`
+            : `Adicionado: ${formatBRL(price)}`
+        );
       } else {
         setStatus("Preço não encontrado. Tente novamente.");
       }
@@ -133,7 +191,69 @@ export default function Home() {
   const resetTotal = () => {
     setTotal(0);
     setLastPrice(null);
+    setLastQuantity(1);
     setStatus("Total zerado");
+  };
+
+  const clearPressTimer = () => {
+    if (pressRef.current?.timer) {
+      clearTimeout(pressRef.current.timer);
+      pressRef.current.timer = null;
+    }
+  };
+
+  const handleSomarPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (isProcessing || pressRef.current) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Sem captura de ponteiro, o gesto continua com os eventos do botão.
+    }
+    pressRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      timer: setTimeout(() => {
+        if (pressRef.current) {
+          pressRef.current.activated = true;
+          pressRef.current.quantity = 1;
+          setQuantity(1);
+        }
+      }, 300),
+      activated: false,
+      quantity: 1,
+    };
+  };
+
+  const handleSomarPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const press = pressRef.current;
+    if (!press || press.pointerId !== e.pointerId || !press.activated) return;
+    const distance = Math.max(e.clientX - press.startX, press.startY - e.clientY, 0);
+    const nextQuantity = Math.min(10, Math.max(1, 1 + Math.floor(distance / 30)));
+    if (nextQuantity !== press.quantity) {
+      press.quantity = nextQuantity;
+      setQuantity(nextQuantity);
+    }
+  };
+
+  const endSomarPress = (e: React.PointerEvent<HTMLButtonElement>, cancelled: boolean) => {
+    const press = pressRef.current;
+    if (!press || press.pointerId !== e.pointerId) return;
+    clearPressTimer();
+    const quantityToAdd = press.activated ? press.quantity : 1;
+    pressRef.current = null;
+    setQuantity(null);
+    if (cancelled) return;
+    handledClickRef.current = true;
+    void captureAndCalculate(quantityToAdd);
+  };
+
+  const handleSomarClick = () => {
+    if (handledClickRef.current) {
+      handledClickRef.current = false;
+      return;
+    }
+    void captureAndCalculate(1);
   };
 
   return (
@@ -178,14 +298,32 @@ export default function Home() {
         <div className="mb-4 text-center">
           <p className="text-sm text-white/60">Total Estimado</p>
           <p className="text-4xl font-bold text-green-400">
-            R$ {total.toFixed(2)}
+            {formatBRL(total)}
           </p>
           {lastPrice !== null && (
             <p className="mt-1 text-xs text-white/40">
-              Último item: R$ {lastPrice.toFixed(2)}
+              {lastQuantity > 1
+                ? `Último item: ${lastQuantity}× ${formatBRL(lastPrice)}`
+                : `Último item: ${formatBRL(lastPrice)}`}
             </p>
           )}
         </div>
+
+        {/* Barra de quantidade (segurar e arrastar) */}
+        {quantity !== null && (
+          <div className="mx-auto mb-4 w-full max-w-sm">
+            <div className="mb-1 flex justify-between text-xs text-white/60">
+              <span>1</span>
+              <span>10</span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-white/20">
+              <div
+                className="h-full rounded-full bg-green-500 transition-[width] duration-75"
+                style={{ width: `${((quantity - 1) / 9) * 100}%` }}
+              />
+            </div>
+          </div>
+        )}
 
         {/* Botões */}
         <div className="flex gap-4">
@@ -196,11 +334,20 @@ export default function Home() {
             Zerar
           </button>
           <button
-            onClick={captureAndCalculate}
+            onPointerDown={handleSomarPointerDown}
+            onPointerMove={handleSomarPointerMove}
+            onPointerUp={e => endSomarPress(e, false)}
+            onPointerCancel={e => endSomarPress(e, true)}
+            onContextMenu={e => e.preventDefault()}
+            onClick={handleSomarClick}
             disabled={isProcessing}
-            className="flex-1 rounded-full bg-green-500 py-4 text-lg font-semibold text-white transition-colors hover:bg-green-600 active:scale-95 disabled:opacity-50 disabled:active:scale-100"
+            className="flex-1 touch-none rounded-full bg-green-500 py-4 text-lg font-semibold text-white transition-colors hover:bg-green-600 active:scale-95 disabled:opacity-50 disabled:active:scale-100"
           >
-            {isProcessing ? "Lendo..." : "Somar Item"}
+            {isProcessing
+              ? "Lendo..."
+              : quantity !== null
+                ? `Somar ${quantity} ${quantity === 1 ? "item" : "itens"}`
+                : "Somar Item"}
           </button>
         </div>
       </div>

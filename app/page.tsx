@@ -94,10 +94,10 @@ export default function Home() {
       const offsetX = (rw - displayedW) / 2;
       const offsetY = (rh - displayedH) / 2;
 
-      // Mira exibida (256x192) encolhida 4px para cada lado, para capturar
+      // Mira exibida (320x240) encolhida 4px para cada lado, para capturar
       // exatamente o conteúdo de dentro da moldura.
-      const crossW = 256 - 8;
-      const crossH = 192 - 8;
+      const crossW = 320 - 8;
+      const crossH = 240 - 8;
       const cx = rw / 2;
       const cy = rh / 2;
 
@@ -277,7 +277,7 @@ export default function Home() {
         <div className="absolute inset-0 bg-black/40" />
 
         {/* Mira central transparente */}
-        <div className="absolute left-1/2 top-1/2 h-48 w-64 -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-white/80 bg-transparent shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
+        <div className="absolute left-1/2 top-1/2 h-60 w-80 -translate-x-1/2 -translate-y-1/2 rounded-lg border-2 border-white/80 bg-transparent shadow-[0_0_0_9999px_rgba(0,0,0,0.4)]" />
 
         {/* Texto de orientação */}
         <div className="absolute left-1/2 top-[calc(50%+120px)] -translate-x-1/2 text-center">

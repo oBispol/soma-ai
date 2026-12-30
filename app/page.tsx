@@ -163,7 +163,7 @@ export default function Home() {
         ) ?? []
       ) ?? [];
 
-      const highConfWords = allWords.filter(w => w.confidence >= 70);
+      const highConfWords = allWords.filter(w => w.confidence >= 50);
       const price = highConfWords.length > 0
         ? parsePrice(highConfWords.map(w => w.text).join(" "))
         : null;

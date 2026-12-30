@@ -16,6 +16,7 @@ export default function Home() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [status, setStatus] = useState("Iniciando OCR...");
   const [quantity, setQuantity] = useState<number | null>(null);
+  const [lastCrop, setLastCrop] = useState<string | null>(null); // Diagnóstico temporário
 
   const pressRef = useRef<{
     pointerId: number;
@@ -152,6 +153,7 @@ export default function Home() {
       paddedCtx.fillRect(0, 0, padded.width, padded.height);
       paddedCtx.drawImage(canvas, 20, 20);
       const processedImage = padded.toDataURL("image/png");
+      setLastCrop(processedImage);
 
       const { data } = await workerRef.current.recognize(processedImage, undefined, {
         blocks: true,
@@ -288,6 +290,15 @@ export default function Home() {
           SomaAI
         </h1>
       </div>
+
+      {/* Diagnóstico temporário: recorte exato enviado ao OCR */}
+      {lastCrop && (
+        <div className="pointer-events-none absolute left-2 top-16 z-10 w-40">
+          <p className="mb-1 text-[10px] text-white/70">Recorte enviado ao OCR</p>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={lastCrop} alt="Recorte enviado ao OCR" className="w-full rounded border-2 border-green-500 bg-white" />
+        </div>
+      )}
 
       {/* Painel inferior */}
       <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black/90 to-transparent p-6 pt-12">
